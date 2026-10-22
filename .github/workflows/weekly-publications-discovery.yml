@@ -1,0 +1,49 @@
+name: Weekly Financial Publications Discovery
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: weekly-publications-discovery
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Discover candidate links from official publisher pages
+        run: python scripts/discover_financial_publications.py
+
+      - name: Run discovery safety tests
+        run: python -m pytest -q tests/test_publication_discovery.py
+
+      - name: Open review-only pull request for the candidate queue
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/weekly-publications-candidates
+          delete-branch: false
+          commit-message: "chore: refresh weekly publication candidate queue"
+          title: "Weekly financial publications — review candidates"
+          body: |
+            Automated candidate links from official publisher index pages.
+            
+            Review required: publication date, full-text free access, original content, relevance, bilingual summaries, and rights.
+            No candidate is approved or published by this workflow. Webflow CMS integration is not configured.
+          add-paths: |
+            data/publications/inbox/*.json
