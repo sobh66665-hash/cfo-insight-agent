@@ -1,7 +1,5 @@
 from __future__ import annotations
-import csv
-import io
-import re
+import csv, io, re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -35,8 +33,7 @@ def decimal_value(raw: str, *, field: str, row_number: int, errors: list[str]) -
         return None
 
 def parse_csv(content: bytes, max_rows: int = 5000) -> CsvValidation:
-    errors: list[str] = []
-    warnings: list[str] = []
+    errors, warnings = [], []
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -48,10 +45,9 @@ def parse_csv(content: bytes, max_rows: int = 5000) -> CsvValidation:
             return CsvValidation([], [], ["CSV has no header row."], [])
         if any(not h for h in headers):
             errors.append("Header row contains an empty column name.")
-        normalized = [h.casefold() for h in headers]
-        if len(set(normalized)) != len(normalized):
+        if len({h.casefold() for h in headers}) != len(headers):
             errors.append("Header row contains duplicate column names (case-insensitive).")
-        rows: list[dict[str, str]] = []
+        rows = []
         for row_number, row in enumerate(reader, start=2):
             if row_number - 1 > max_rows:
                 errors.append(f"CSV exceeds the maximum of {max_rows} data rows.")
@@ -69,7 +65,7 @@ def parse_csv(content: bytes, max_rows: int = 5000) -> CsvValidation:
         return CsvValidation([], [], [f"Could not parse CSV: {exc}"], [])
 
 def validate_mapping(headers: list[str], mapping: dict[str, str], client_currency: str | None) -> list[str]:
-    errors: list[str] = []
+    errors = []
     for field in REQUIRED_FIELDS:
         if not mapping.get(field):
             errors.append(f"Map the required field '{field}'.")
@@ -103,22 +99,19 @@ def _percent(value: Decimal) -> Decimal:
 
 def analyze_rows(rows: list[dict[str, str]], headers: list[str], mapping: dict[str, str], client_currency: str | None, *, as_of: date | None = None) -> dict[str, Any]:
     errors = validate_mapping(headers, mapping, client_currency)
-    warnings: list[str] = []
+    warnings = []
     if not mapping.get("operating_expenses"):
         warnings.append("Operating expenses were not mapped; expense values are shown as 0.00 and expense-change signals are unavailable.")
     if errors:
         return {"errors": errors, "warnings": warnings, "monthly": [], "signals": [], "row_count": len(rows)}
-    normalized: list[dict[str, Any]] = []
-    currencies: set[str] = set()
-    seen_months: set[str] = set()
+    normalized, currencies, seen_months = [], set(), set()
     for index, row in enumerate(rows, start=2):
         parsed_date = _parse_date(row.get(mapping["date"], ""), "date", index, errors)
         revenue = decimal_value(row.get(mapping["revenue"], ""), field="revenue", row_number=index, errors=errors)
         cost = decimal_value(row.get(mapping["cost_of_sales"], ""), field="cost_of_sales", row_number=index, errors=errors)
         expenses = Decimal("0")
         if mapping.get("operating_expenses"):
-            raw_expenses = row.get(mapping["operating_expenses"], "")
-            parsed_expenses = decimal_value(raw_expenses, field="operating_expenses", row_number=index, errors=errors)
+            parsed_expenses = decimal_value(row.get(mapping["operating_expenses"], ""), field="operating_expenses", row_number=index, errors=errors)
             if parsed_expenses is not None:
                 expenses = parsed_expenses
         currency = (row.get(mapping["currency"], "") if mapping.get("currency") else client_currency or "").strip().upper()
@@ -130,10 +123,8 @@ def analyze_rows(rows: list[dict[str, str]], headers: list[str], mapping: dict[s
         due = _parse_date(row.get(mapping["invoice_due_date"], "") if mapping.get("invoice_due_date") else "", "invoice_due_date", index, errors, optional=True)
         paid = _parse_date(row.get(mapping["invoice_paid_date"], "") if mapping.get("invoice_paid_date") else "", "invoice_paid_date", index, errors, optional=True)
         receivable = None
-        if mapping.get("receivable_amount"):
-            raw_receivable = row.get(mapping["receivable_amount"], "")
-            if raw_receivable:
-                receivable = decimal_value(raw_receivable, field="receivable_amount", row_number=index, errors=errors)
+        if mapping.get("receivable_amount") and row.get(mapping["receivable_amount"], ""):
+            receivable = decimal_value(row[mapping["receivable_amount"]], field="receivable_amount", row_number=index, errors=errors)
         if due and paid and paid < due:
             warnings.append(f"Row {index}: payment date precedes due date; check the source data.")
         if parsed_date and revenue is not None and cost is not None:
@@ -158,39 +149,39 @@ def analyze_rows(rows: list[dict[str, str]], headers: list[str], mapping: dict[s
         missing = sorted(expected - seen_months)
         if missing:
             warnings.append("No rows found for month(s): " + ", ".join(missing) + ". Month-to-month comparisons may be incomplete.")
-    buckets: dict[str, dict[str, Decimal | int]] = {}
+    buckets = {}
     for item in normalized:
-        bucket = buckets.setdefault(item["month"], {"revenue": Decimal("0"), "cost": Decimal("0"), "expenses": Decimal("0"), "rows": 0})
+        bucket = buckets.setdefault(item["month"], {"revenue": Decimal("0"), "cost": Decimal("0"), "expenses": Decimal("0"), "rows": []})
         bucket["revenue"] += item["revenue"]
         bucket["cost"] += item["cost"]
         bucket["expenses"] += item["expenses"]
-        bucket["rows"] += 1
-    monthly: list[dict[str, Any]] = []
-    previous = None
+        bucket["rows"].append(item["row"])
+    monthly, previous = [], None
     for month in sorted(buckets):
         bucket = buckets[month]
-        revenue = _money(bucket["revenue"])
-        cost = _money(bucket["cost"])
-        expenses = _money(bucket["expenses"])
+        revenue, cost, expenses = _money(bucket["revenue"]), _money(bucket["cost"]), _money(bucket["expenses"])
         gross_profit = _money(revenue - cost)
-        margin = _percent((gross_profit / revenue) * Decimal("100")) if revenue else None
+        margin = _percent(gross_profit / revenue * Decimal("100")) if revenue else None
         revenue_change = _money(revenue - previous["revenue"]) if previous else None
         revenue_change_pct = _percent((revenue - previous["revenue"]) / previous["revenue"] * Decimal("100")) if previous and previous["revenue"] else None
         expense_change = _money(expenses - previous["expenses"]) if previous else None
         expense_change_pct = _percent((expenses - previous["expenses"]) / previous["expenses"] * Decimal("100")) if previous and previous["expenses"] else None
-        monthly.append({"month": month, "revenue": str(revenue), "cost_of_sales": str(cost), "gross_profit": str(gross_profit), "gross_margin_pct": str(margin) if margin is not None else None, "operating_expenses": str(expenses), "revenue_change": str(revenue_change) if revenue_change is not None else None, "revenue_change_pct": str(revenue_change_pct) if revenue_change_pct is not None else None, "expense_change": str(expense_change) if expense_change is not None else None, "expense_change_pct": str(expense_change_pct) if expense_change_pct is not None else None, "source_rows": int(bucket["rows"])})
+        monthly.append({"month": month, "revenue": str(revenue), "cost_of_sales": str(cost), "gross_profit": str(gross_profit), "gross_margin_pct": str(margin) if margin is not None else None, "operating_expenses": str(expenses), "revenue_change": str(revenue_change) if revenue_change is not None else None, "revenue_change_pct": str(revenue_change_pct) if revenue_change_pct is not None else None, "expense_change": str(expense_change) if expense_change is not None else None, "expense_change_pct": str(expense_change_pct) if expense_change_pct is not None else None, "source_rows": len(bucket["rows"]), "source_row_numbers": bucket["rows"]})
         previous = {"revenue": revenue, "expenses": expenses}
-    signals: list[dict[str, str]] = []
+    signals, previous_signal_month = [], None
     for month in monthly:
         pct = Decimal(month["expense_change_pct"]) if month["expense_change_pct"] is not None else None
         if pct is not None and pct >= EXPENSE_SPIKE_THRESHOLD_PERCENT:
-            signals.append({"type": "expense_increase", "period": month["month"], "severity": "review", "detail": f"Operating expenses increased {pct}% versus the previous observed month (threshold: {EXPENSE_SPIKE_THRESHOLD_PERCENT}%)."})
+            source_rows = month["source_row_numbers"] + (previous_signal_month["source_row_numbers"] if previous_signal_month else [])
+            signals.append({"type": "expense_increase", "period": month["month"], "severity": "review", "source_rows": source_rows, "detail": f"Operating expenses increased {pct}% versus the previous observed month (threshold: {EXPENSE_SPIKE_THRESHOLD_PERCENT}%)."})
+        previous_signal_month = month
     current_date = as_of or date.today()
     overdue = [item for item in normalized if item["due"] and item["due"] < current_date and item["paid"] is None]
     if overdue:
         total = _money(sum((item["receivable"] or Decimal("0") for item in overdue), Decimal("0")))
+        common = {"type": "overdue_receivables", "period": current_date.isoformat(), "severity": "review", "source_rows": [item["row"] for item in overdue]}
         if any(item["receivable"] is not None for item in overdue):
-            signals.append({"type": "overdue_receivables", "period": current_date.isoformat(), "severity": "review", "detail": f"{len(overdue)} unpaid row(s) have passed their due date; reported receivable amount totals {total} in the source currency. Verify invoice-level completeness."})
+            signals.append({**common, "detail": f"{len(overdue)} unpaid row(s) have passed their due date; reported receivable amount totals {total} in the source currency. Verify invoice-level completeness."})
         else:
-            signals.append({"type": "overdue_receivables", "period": current_date.isoformat(), "severity": "review", "detail": f"{len(overdue)} unpaid row(s) have passed their due date; amounts were not mapped, so no overdue total is calculated."})
+            signals.append({**common, "detail": f"{len(overdue)} unpaid row(s) have passed their due date; amounts were not mapped, so no overdue total is calculated."})
     return {"errors": [], "warnings": warnings, "monthly": monthly, "signals": signals, "row_count": len(rows), "valid_rows": len(normalized), "currency": next(iter(currencies)) if currencies else client_currency, "methodology": {"gross_profit": "revenue - cost_of_sales", "gross_margin_pct": "(gross_profit / revenue) * 100; undefined when revenue is zero", "month_change_pct": "(current_month - previous_observed_month) / previous_observed_month * 100; undefined when prior value is zero", "expense_signal_threshold_pct": str(EXPENSE_SPIKE_THRESHOLD_PERCENT), "overdue_rule": "invoice_due_date < as_of_date and invoice_paid_date is blank"}, "as_of_date": current_date.isoformat()}
