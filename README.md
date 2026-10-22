@@ -14,7 +14,7 @@ AI-assisted financial analysis, cash-flow forecasting, and CFO insights for acco
 - Signed login sessions, password hashing, CSRF tokens on forms, and office-scoped client queries.
 - Synthetic-only test fixtures and a GitHub Actions CI workflow.
 
-Not included: tax calculations/advice, FX conversion, external accounting integrations, persistent imported transaction rows, final report export, automated sharing, production deployment, or a complete delegated-access model.
+Not yet operational in the web routes: persistence of imported transaction rows, workspace switching, delegated-access enforcement across every endpoint, report approval UI/workflow, scheduled retention/deletion, and backup expiry automation. The new governance tables and service-level tests are groundwork only. Also not included: tax calculations/advice, automatic FX conversion, external accounting integrations, final report export, automated sharing, or production deployment.
 
 ## Requirements
 
@@ -64,6 +64,10 @@ The CSV is analysed in memory and is not persisted as imported transaction rows.
    python -m pytest -q
 
 GitHub Actions runs these checks on pushes to main and mvp/foundation, and on pull requests to main.
+
+## Governance schema groundwork (not production-enabled)
+
+This branch adds a multi-workspace schema, company-to-accounting-firm grant records, persistent financial-record models, analysis/review records, configurable retention policies, deletion events, and audit events. It also adds service-level authorization and retention deadline helpers with synthetic-data tests. The existing login, client pages, and CSV upload routes still use the legacy office-scoped model; the upload route continues to analyze CSV rows in memory until a separately reviewed integration change is completed. The first Alembic revision is an additive bootstrap for internal review, not a production migration strategy. Do not treat these tables alone as an operational security boundary.
 
 ## Security and review boundaries
 
