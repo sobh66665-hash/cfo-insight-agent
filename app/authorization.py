@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AnalysisRun,
+    ApprovedReport,
     AuditEvent,
     ClientAccessGrant,
     Company,
@@ -88,8 +89,17 @@ def can_access_company(
                 expiry = expiry.replace(tzinfo=timezone.utc)
             if expiry <= current_time:
                 continue
-        if active_membership(db, user_id, firm.id):
-            return True
+        firm_membership = active_membership(db, user_id, firm.id)
+        if firm_membership:
+            role_actions = {
+                "owner": {"view", "import", "analyze", "create_draft"},
+                "admin": {"view", "import", "analyze", "create_draft"},
+                "analyst": {"view", "import", "analyze", "create_draft"},
+                "reviewer": {"view"},
+                "viewer": {"view"},
+            }
+            if action in role_actions.get(firm_membership.role, set()):
+                return True
     return False
 
 
@@ -133,6 +143,16 @@ def create_client_access_grant(
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at <= current_time:
             raise ValueError("Grant expiry must be in the future.")
+
+    existing = db.scalar(
+        select(ClientAccessGrant).where(
+            ClientAccessGrant.firm_workspace_id == firm_workspace_id,
+            ClientAccessGrant.company_id == company_id,
+            ClientAccessGrant.status == "active",
+        )
+    )
+    if existing is not None:
+        raise ValueError("An active grant already exists for this firm and company.")
 
     grant = ClientAccessGrant(
         firm_workspace_id=firm_workspace_id,
@@ -198,6 +218,9 @@ def record_review(
         raise ValueError("Decision must be approved or rejected.")
     if not can_approve_analysis(db, user_id=reviewer_user_id, analysis_run_id=analysis_run_id):
         raise PermissionError("Reviewer is not authorized or may not approve their own analysis.")
+    analysis = db.get(AnalysisRun, analysis_run_id)
+    if analysis.status in {"approved", "rejected", "superseded"}:
+        raise ValueError("This analysis version is closed; create a new version for further review.")
     review = ReportReview(
         analysis_run_id=analysis_run_id,
         reviewer_user_id=reviewer_user_id,
@@ -205,6 +228,23 @@ def record_review(
         comments=comments,
     )
     db.add(review)
-    analysis = db.get(AnalysisRun, analysis_run_id)
     analysis.status = decision
+    if decision == "approved":
+        db.add(
+            ApprovedReport(
+                analysis_run_id=analysis_run_id,
+                reviewer_user_id=reviewer_user_id,
+            )
+        )
+    db.add(
+        AuditEvent(
+            workspace_id=db.get(Company, analysis.company_id).workspace_id,
+            actor_user_id=reviewer_user_id,
+            event_type="analysis_reviewed",
+            entity_type="analysis_run",
+            entity_id=str(analysis_run_id),
+            outcome="success",
+            metadata_json='{"decision":"' + decision + '"}',
+        )
+    )
     return review
