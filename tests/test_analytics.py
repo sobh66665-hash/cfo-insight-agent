@@ -7,10 +7,12 @@ def test_monthly_margin_and_expense_change_are_deterministic():
     assert result["errors"] == []
     assert result["monthly"][0]["gross_profit"] == "400.00"
     assert result["monthly"][0]["gross_margin_pct"] == "40.00"
+    assert result["monthly"][0]["source_row_numbers"] == [2]
     assert result["monthly"][1]["gross_profit"] == "540.00"
     assert result["monthly"][1]["gross_margin_pct"] == "45.00"
     assert result["monthly"][1]["expense_change_pct"] == "30.00"
-    assert any(s["type"] == "expense_increase" for s in result["signals"])
+    expense_signal = next(s for s in result["signals"] if s["type"] == "expense_increase")
+    assert expense_signal["source_rows"] == [3, 2]
 def test_zero_revenue_margin_is_undefined_not_division_by_zero():
     headers=["date","revenue","cost","currency"]; rows=[{"date":"2026-01-01","revenue":"0","cost":"0","currency":"USD"}]
     result=analyze_rows(rows,headers,{"date":"date","revenue":"revenue","cost_of_sales":"cost","currency":"currency"},"USD",as_of=date(2026,1,2))
@@ -20,7 +22,8 @@ def test_overdue_receivable_signal_requires_unpaid_past_due_invoice():
     rows=[{"date":"2026-01-01","revenue":"100","cost":"50","due":"2026-01-10","paid":"","amount":"25","currency":"USD"}]
     mapping={"date":"date","revenue":"revenue","cost_of_sales":"cost","invoice_due_date":"due","invoice_paid_date":"paid","receivable_amount":"amount","currency":"currency"}
     result=analyze_rows(rows,headers,mapping,"USD",as_of=date(2026,2,1))
-    assert any(s["type"]=="overdue_receivables" and "25.00" in s["detail"] for s in result["signals"])
+    overdue = next(s for s in result["signals"] if s["type"] == "overdue_receivables")
+    assert "25.00" in overdue["detail"] and overdue["source_rows"] == [2]
 def test_mixed_currency_blocks_combined_analysis():
     headers=["date","revenue","cost","currency"]
     rows=[{"date":"2026-01-01","revenue":"100","cost":"50","currency":"USD"},{"date":"2026-02-01","revenue":"100","cost":"50","currency":"SAR"}]
