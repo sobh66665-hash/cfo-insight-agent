@@ -14,7 +14,7 @@ Status: internal-review MVP, not approved accounting policy.
 - Mixed currencies block combined analysis. No foreign-exchange conversion is performed.
 - Invalid values, missing required values, malformed dates, duplicate headers, and invalid mappings are surfaced as errors; values are not silently repaired.
 - An unmapped operating-expense column produces an explicit warning; its displayed zero values are not evidence that expenses were zero.
-- Every output is tied to the uploaded CSV and source-row counts. This MVP does not persist a detailed lineage record after the request ends.
+- Monthly outputs list contributing source-row numbers; signals also identify relevant CSV rows. Every output is tied to the uploaded CSV and source-row counts. This MVP does not persist a detailed lineage record after the request ends.
 
 ## Human review
 All results are labelled an internal draft. The reviewer must verify the file, field mapping, completeness, accounting definitions, periods, currency, and source rows. No automatic report export or client sharing is implemented.
