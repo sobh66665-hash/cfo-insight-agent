@@ -1,9 +1,9 @@
 name: Python CI
 on:
   push:
-    branches: ["main", "mvp/foundation"]
+    branches: ["main", "mvp/foundation", "feat/data-governance-access-controls"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "mvp/foundation"]
 permissions:
   contents: read
 jobs:
