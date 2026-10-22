@@ -16,6 +16,8 @@ from app.authorization import (
 from app.db import Base
 from app.models import (
     AnalysisRun,
+    ApprovedReport,
+    AuditEvent,
     Company,
     Office,
     User,
@@ -89,6 +91,7 @@ def governance_db():
             WorkspaceMembership(workspace_id=company_ws.id, user_id=analyst.id, role="analyst", status="active"),
             WorkspaceMembership(workspace_id=company_ws.id, user_id=viewer.id, role="viewer", status="active"),
             WorkspaceMembership(workspace_id=firm_ws.id, user_id=firm_user.id, role="analyst", status="active"),
+            WorkspaceMembership(workspace_id=firm_ws.id, user_id=viewer.id, role="viewer", status="active"),
             # A single login may belong to multiple workspaces.
             WorkspaceMembership(workspace_id=second_ws.id, user_id=firm_user.id, role="viewer", status="active"),
         ])
@@ -265,3 +268,65 @@ def test_financial_record_constraints_reject_invalid_source_row(governance_db):
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
+
+
+def test_firm_membership_role_caps_even_a_broad_grant(governance_db):
+    db = governance_db["db"]
+    create_client_access_grant(
+        db,
+        firm_workspace_id=governance_db["firm_ws"].id,
+        company_id=governance_db["company"].id,
+        granted_by_user_id=governance_db["owner"].id,
+        scope="read_import_analyze_draft",
+    )
+    db.commit()
+    assert can_access_company(
+        db,
+        user_id=governance_db["viewer"].id,
+        company_id=governance_db["company"].id,
+        action="view",
+    )
+    assert not can_access_company(
+        db,
+        user_id=governance_db["viewer"].id,
+        company_id=governance_db["company"].id,
+        action="import",
+    )
+
+
+def test_successful_independent_approval_is_durable_and_audited(governance_db):
+    from app.models import DataImport
+
+    db = governance_db["db"]
+    data_import = DataImport(
+        company_id=governance_db["company"].id,
+        uploaded_by_user_id=governance_db["analyst"].id,
+        original_filename="synthetic.csv",
+        sha256="d" * 64,
+        status="imported",
+        row_count=1,
+    )
+    db.add(data_import)
+    db.flush()
+    analysis = AnalysisRun(
+        company_id=governance_db["company"].id,
+        data_import_id=data_import.id,
+        created_by_user_id=governance_db["analyst"].id,
+        version=1,
+        status="in_review",
+        methodology_version="test-v1",
+        source_snapshot_hash="e" * 64,
+        results_json="{}",
+    )
+    db.add(analysis)
+    db.flush()
+    record_review(
+        db,
+        analysis_run_id=analysis.id,
+        reviewer_user_id=governance_db["reviewer"].id,
+        decision="approved",
+        comments="Synthetic acceptance test",
+    )
+    db.commit()
+    assert db.query(ApprovedReport).filter_by(analysis_run_id=analysis.id).count() == 1
+    assert db.query(AuditEvent).filter_by(event_type="analysis_reviewed", entity_id=str(analysis.id)).count() == 1
