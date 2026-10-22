@@ -60,11 +60,20 @@ def is_relevant(title: str, url: str) -> bool:
 
 
 def same_publisher_domain(source_url: str, candidate_url: str) -> bool:
-    source_host = (urlparse(source_url).hostname or "").lower()
-    candidate_host = (urlparse(candidate_url).hostname or "").lower()
-    return bool(source_host and candidate_host and (
-        candidate_host == source_host or candidate_host.endswith("." + source_host)
-    ))
+    source_host = (urlparse(source_url).hostname or "").lower().rstrip(".")
+    candidate_host = (urlparse(candidate_url).hostname or "").lower().rstrip(".")
+    if not source_host or not candidate_host:
+        return False
+    # The configured publishers use ordinary .org/.gov-style domains. Compare
+    # registrable-looking last-two-label domains so www.imf.org and imf.org
+    # are treated as the same publisher, while attacker.test remains separate.
+    source_labels = source_host.split(".")
+    candidate_labels = candidate_host.split(".")
+    if len(source_labels) < 2 or len(candidate_labels) < 2:
+        return False
+    source_root = ".".join(source_labels[-2:])
+    candidate_root = ".".join(candidate_labels[-2:])
+    return source_root == candidate_root
 
 
 def fetch_page(url: str) -> str:
