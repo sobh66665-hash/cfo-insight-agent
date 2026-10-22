@@ -53,8 +53,16 @@ def can_access_company(
     if company is None:
         return False
 
-    if active_membership(db, user_id, company.workspace_id):
-        return True
+    company_membership = active_membership(db, user_id, company.workspace_id)
+    if company_membership:
+        role_actions = {
+            "owner": {"view", "import", "analyze", "create_draft"},
+            "admin": {"view", "import", "analyze", "create_draft"},
+            "analyst": {"view", "import", "analyze", "create_draft"},
+            "reviewer": {"view"},
+            "viewer": {"view"},
+        }
+        return action in role_actions.get(company_membership.role, set())
 
     current_time = now or utc_now()
     required_scopes = {
