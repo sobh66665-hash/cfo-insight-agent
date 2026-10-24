@@ -22,3 +22,13 @@ The repository initially contained only a short README. No framework, database, 
 - This sign-in implementation is a bootstrap, not enterprise identity management. Before production, add rate limiting, account recovery, MFA/SSO decisions, session revocation, and a reviewed authorization policy.
 - This MVP uses row-level office scoping in application queries. Before production, add database-level row-level security where supported, automated tenant-boundary tests for every resource, and a threat-model review.
 - CSV preview is a client-side convenience; the server is the source of truth for parsing and validation.
+
+
+## Governance schema extension (internal review, 2026-10-22)
+
+- Additive tables model workspaces, multi-workspace memberships, company records, explicit company-issued accounting-firm grants, persisted financial rows, import batches, currency conversions, analysis versions, reviews, approvals, retention policies, deletion events, and audit events.
+- The legacy `Office`, `User.office_id`, and `Client.office_id` path remains for compatibility while a controlled data migration and route-by-route authorization integration are designed.
+- Service helpers define role-limited company actions, grant scope/expiry checks, company-authorized grant creation/revocation, and reviewer independence for approval.
+- Approved default retention values are 30 days for export grace, 90 days to delete eligible operational data after subscription end, and 35 days for backup expiry. Audit-log retention remains configurable by country and client requirements.
+- These schema/service changes are not an operational security boundary until every route, export, background job, and data query uses the authorization service. CSV imports remain in-memory in the current UI.
+- The bootstrap migration is for internal-review environments only. Future migrations must be frozen explicit operations and tested against copies of existing data; production deployment remains blocked pending migration, backup/restore, retention worker, and threat-model review.

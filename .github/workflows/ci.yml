@@ -1,9 +1,9 @@
 name: Python CI
 on:
   push:
-    branches: ["main", "mvp/foundation"]
+    branches: ["main", "mvp/foundation", "feat/data-governance-access-controls"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "mvp/foundation"]
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,11 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Compile Python
-        run: python -m compileall -q app tests
+        run: python -m compileall -q app tests migrations
+      - name: Smoke-test fresh database migration
+        env:
+          DATABASE_URL: sqlite:///./migration_smoke.db
+        run: alembic upgrade head
       - name: Run tests
         env:
           APP_ENV: test
