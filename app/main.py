@@ -174,3 +174,155 @@ async def analyze_csv_upload(request: Request, client_id: int, file: Annotated[U
     result = analyze_rows(parsed.rows, parsed.headers, mapping, client.currency) if not parsed.errors else {"errors": parsed.errors, "warnings": parsed.warnings, "monthly": [], "signals": [], "row_count": len(parsed.rows)}
     result["warnings"] = parsed.warnings + result.get("warnings", [])
     return render(request, "import_csv.html", {"request": request, "user": user, "client": client, "result": result, "preview": parsed.rows[:10], "headers": parsed.headers, "mapping_fields": CANONICAL_FIELDS, "mapping": mapping, "filename": file.filename, "error": None})
+
+# --- Accounting ledger screens: internal test slice; not production accounting software ---
+from datetime import date as _date
+from decimal import Decimal, InvalidOperation
+from sqlalchemy import func
+from app.models import ChartAccount, JournalEntryRecord, JournalLineRecord
+from app.accounting_core import Account as CoreAccount, AccountType as CoreAccountType, FiscalPeriod, JournalEntry as CoreJournalEntry, JournalLine as CoreJournalLine, EntryStatus as CoreEntryStatus, validate_journal_entry
+
+def _ledger_client(db: Session, client_id: int, office_id: int) -> Client:
+    client = client_for_office(db, client_id, office_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail="Client not found")
+    return client
+
+def _ledger_accounts(db: Session, client_id: int):
+    return db.scalars(select(ChartAccount).where(ChartAccount.client_id == client_id).order_by(ChartAccount.code)).all()
+
+@app.get("/clients/{client_id}/accounts", response_class=HTMLResponse)
+def chart_of_accounts_page(request: Request, client_id: int, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    return render(request, "chart_accounts.html", {"request": request, "user": user, "client": client, "accounts": _ledger_accounts(db, client.id), "error": None})
+
+@app.post("/clients/{client_id}/accounts", response_class=HTMLResponse)
+def create_chart_account(request: Request, client_id: int, code: Annotated[str, Form()], name: Annotated[str, Form()], account_type: Annotated[str, Form()], parent_id: Annotated[str, Form()] = "", is_postable: Annotated[str, Form()] = "yes", is_control_account: Annotated[str, Form()] = "no", csrf_token: Annotated[str, Form()] = "", db: Session = Depends(get_db)):
+    check_csrf(request, csrf_token)
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    allowed = {"asset", "liability", "equity", "revenue", "expense"}
+    code, name = code.strip(), name.strip()
+    accounts = _ledger_accounts(db, client.id)
+    if not code or not name or account_type not in allowed:
+        return render(request, "chart_accounts.html", {"request": request, "user": user, "client": client, "accounts": accounts, "error": "أدخل كودًا واسمًا ونوع حساب صحيحًا / Enter a valid code, name, and account type"}, status_code=422)
+    parent = None
+    if parent_id.strip():
+        try:
+            parent = db.scalar(select(ChartAccount).where(ChartAccount.id == int(parent_id), ChartAccount.client_id == client.id))
+        except ValueError:
+            parent = None
+        if parent is None:
+            return render(request, "chart_accounts.html", {"request": request, "user": user, "client": client, "accounts": accounts, "error": "الحساب الأب غير صحيح / Invalid parent account"}, status_code=422)
+    db.add(ChartAccount(client_id=client.id, office_id=user.office_id, code=code, name=name, account_type=account_type, parent_id=parent.id if parent else None, is_postable=(is_postable == "yes"), is_control_account=(is_control_account == "yes")))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        return render(request, "chart_accounts.html", {"request": request, "user": user, "client": client, "accounts": _ledger_accounts(db, client.id), "error": "الكود مستخدم بالفعل أو البيانات غير متوافقة / Code already exists or data is invalid"}, status_code=422)
+    return RedirectResponse(f"/clients/{client.id}/accounts", status_code=303)
+
+@app.get("/clients/{client_id}/journals", response_class=HTMLResponse)
+def journal_list_page(request: Request, client_id: int, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    entries = db.scalars(select(JournalEntryRecord).where(JournalEntryRecord.client_id == client.id).order_by(JournalEntryRecord.entry_date.desc(), JournalEntryRecord.id.desc())).all()
+    return render(request, "journals.html", {"request": request, "user": user, "client": client, "entries": entries})
+
+@app.get("/clients/{client_id}/journals/new", response_class=HTMLResponse)
+def new_journal_page(request: Request, client_id: int, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    accounts = [a for a in _ledger_accounts(db, client.id) if a.is_active and a.is_postable and not a.is_control_account]
+    return render(request, "journal_new.html", {"request": request, "user": user, "client": client, "accounts": accounts, "today": _date.today().isoformat(), "error": None})
+
+@app.post("/clients/{client_id}/journals/new", response_class=HTMLResponse)
+def create_journal(request: Request, client_id: int, entry_date: Annotated[str, Form()], description: Annotated[str, Form()], account_id: Annotated[list[str], Form()], debit_amount: Annotated[list[str], Form()], credit_amount: Annotated[list[str], Form()], line_description: Annotated[list[str], Form()], csrf_token: Annotated[str, Form()], db: Session = Depends(get_db)):
+    check_csrf(request, csrf_token)
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    accounts = [a for a in _ledger_accounts(db, client.id) if a.is_active and a.is_postable and not a.is_control_account]
+    try:
+        parsed_date = _date.fromisoformat(entry_date)
+        if not (len(account_id) == len(debit_amount) == len(credit_amount) == len(line_description)) or len(account_id) < 2:
+            raise ValueError("أدخل سطرين متطابقين على الأقل / Enter at least two complete lines")
+        lines = []
+        for idx, raw_id in enumerate(account_id):
+            if not raw_id and not debit_amount[idx].strip() and not credit_amount[idx].strip():
+                continue
+            if not raw_id:
+                raise ValueError("اختر حسابًا لكل سطر مستخدم / Choose an account for every used line")
+            lines.append(CoreJournalLine(account_id=raw_id, debit=Decimal(debit_amount[idx] or "0"), credit=Decimal(credit_amount[idx] or "0"), description=line_description[idx]))
+        if len(lines) < 2:
+            raise ValueError("القيد يحتاج إلى سطرين على الأقل / At least two lines are required")
+        account_map = {str(a.id): CoreAccount(id=str(a.id), code=a.code, name=a.name, account_type=CoreAccountType(a.account_type), active=a.is_active, postable=a.is_postable, control_account=a.is_control_account) for a in accounts}
+        validated = validate_journal_entry(CoreJournalEntry(id="NEW", company_id=str(client.id), entry_date=parsed_date, currency=(client.currency or "SAR"), lines=tuple(lines), status=CoreEntryStatus.DRAFT), account_map, FiscalPeriod(_date(parsed_date.year, 1, 1), _date(parsed_date.year, 12, 31), True))
+        next_number = (db.scalar(select(func.count(JournalEntryRecord.id)).where(JournalEntryRecord.client_id == client.id)) or 0) + 1
+        record = JournalEntryRecord(client_id=client.id, office_id=user.office_id, entry_number=f"JE-{next_number:06d}", entry_date=parsed_date, currency=validated.currency, description=description.strip() or "قيد يدوي / Manual journal", status="draft", created_by_user_id=user.id)
+        db.add(record)
+        db.flush()
+        for line in lines:
+            debit, credit = line.normalized_amounts()
+            db.add(JournalLineRecord(journal_entry_id=record.id, client_id=client.id, account_id=int(line.account_id), debit_amount=debit, credit_amount=credit, description=line.description.strip()))
+        db.commit()
+        return RedirectResponse(f"/clients/{client.id}/journals/{record.id}", status_code=303)
+    except (ValueError, InvalidOperation, KeyError) as exc:
+        db.rollback()
+        return render(request, "journal_new.html", {"request": request, "user": user, "client": client, "accounts": accounts, "today": entry_date or _date.today().isoformat(), "error": str(exc)}, status_code=422)
+
+@app.get("/clients/{client_id}/journals/{entry_id}", response_class=HTMLResponse)
+def journal_detail_page(request: Request, client_id: int, entry_id: int, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    entry = db.scalar(select(JournalEntryRecord).where(JournalEntryRecord.id == entry_id, JournalEntryRecord.client_id == client.id, JournalEntryRecord.office_id == user.office_id))
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Journal entry not found")
+    lines = db.scalars(select(JournalLineRecord).where(JournalLineRecord.journal_entry_id == entry.id, JournalLineRecord.client_id == client.id)).all()
+    account_ids = {line.account_id for line in lines}
+    accounts = {a.id: a for a in db.scalars(select(ChartAccount).where(ChartAccount.client_id == client.id, ChartAccount.id.in_(account_ids))).all()} if account_ids else {}
+    total_debit = sum((line.debit_amount for line in lines), Decimal("0.00"))
+    total_credit = sum((line.credit_amount for line in lines), Decimal("0.00"))
+    return render(request, "journal_detail.html", {"request": request, "user": user, "client": client, "entry": entry, "lines": lines, "accounts": accounts, "total_debit": total_debit, "total_credit": total_credit})
+
+@app.post("/clients/{client_id}/journals/{entry_id}/transition")
+def transition_journal(request: Request, client_id: int, entry_id: int, action: Annotated[str, Form()], csrf_token: Annotated[str, Form()], db: Session = Depends(get_db)):
+    check_csrf(request, csrf_token)
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    entry = db.scalar(select(JournalEntryRecord).where(JournalEntryRecord.id == entry_id, JournalEntryRecord.client_id == client.id, JournalEntryRecord.office_id == user.office_id))
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Journal entry not found")
+    allowed = {"submit": ("draft", "submitted"), "approve": ("submitted", "approved"), "post": ("approved", "posted")}
+    if action not in allowed or entry.status != allowed[action][0]:
+        raise HTTPException(status_code=409, detail="Invalid journal status transition.")
+    lines = db.scalars(select(JournalLineRecord).where(JournalLineRecord.journal_entry_id == entry.id, JournalLineRecord.client_id == client.id)).all()
+    account_rows = db.scalars(select(ChartAccount).where(ChartAccount.client_id == client.id)).all()
+    account_map = {str(a.id): CoreAccount(id=str(a.id), code=a.code, name=a.name, account_type=CoreAccountType(a.account_type), active=a.is_active, postable=a.is_postable, control_account=a.is_control_account) for a in account_rows}
+    try:
+        if action == "submit":
+            core_entry = CoreJournalEntry(id=str(entry.id), company_id=str(client.id), entry_date=entry.entry_date, currency=entry.currency, lines=tuple(CoreJournalLine(account_id=str(line.account_id), debit=line.debit_amount, credit=line.credit_amount, description=line.description) for line in lines), status=CoreEntryStatus.DRAFT)
+            validate_journal_entry(core_entry, account_map, FiscalPeriod(_date(entry.entry_date.year, 1, 1), _date(entry.entry_date.year, 12, 31), True))
+        entry.status = allowed[action][1]
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=f"Journal validation failed: {exc}")
+    return RedirectResponse(f"/clients/{client.id}/journals/{entry.id}", status_code=303)
+
+@app.get("/clients/{client_id}/trial-balance", response_class=HTMLResponse)
+def trial_balance_page(request: Request, client_id: int, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    client = _ledger_client(db, client_id, user.office_id)
+    rows = []
+    total_debit = Decimal("0.00")
+    total_credit = Decimal("0.00")
+    posted_ids = select(JournalEntryRecord.id).where(JournalEntryRecord.client_id == client.id, JournalEntryRecord.status == "posted")
+    for account in _ledger_accounts(db, client.id):
+        debit = db.scalar(select(func.coalesce(func.sum(JournalLineRecord.debit_amount), 0)).where(JournalLineRecord.client_id == client.id, JournalLineRecord.account_id == account.id, JournalLineRecord.journal_entry_id.in_(posted_ids))) or Decimal("0.00")
+        credit = db.scalar(select(func.coalesce(func.sum(JournalLineRecord.credit_amount), 0)).where(JournalLineRecord.client_id == client.id, JournalLineRecord.account_id == account.id, JournalLineRecord.journal_entry_id.in_(posted_ids))) or Decimal("0.00")
+        if debit or credit:
+            rows.append({"account": account, "debit": debit, "credit": credit, "balance": debit-credit})
+            total_debit += debit
+            total_credit += credit
+    return render(request, "trial_balance.html", {"request": request, "user": user, "client": client, "rows": rows, "total_debit": total_debit, "total_credit": total_credit})
