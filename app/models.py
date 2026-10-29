@@ -46,3 +46,70 @@ class ClientContextEntry(Base):
     occurred_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     client: Mapped[Client] = relationship(back_populates="context_entries")
+
+# Initial accounting ledger persistence models. These models define schema only;
+# posting workflows and migrations still require separate implementation.
+from decimal import Decimal
+from sqlalchemy import CheckConstraint, Numeric
+
+
+class ChartAccount(Base):
+    __tablename__ = "chart_accounts"
+    __table_args__ = (
+        UniqueConstraint("id", "client_id", name="uq_chart_accounts_id_client"),
+        UniqueConstraint("client_id", "code", name="uq_chart_accounts_client_code"),
+        ForeignKeyConstraint(["client_id", "office_id"], ["clients.id", "clients.office_id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["parent_id", "client_id"], ["chart_accounts.id", "chart_accounts.client_id"]),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    office_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    parent_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    is_postable: Mapped[bool] = mapped_column(default=True, nullable=False)
+    is_control_account: Mapped[bool] = mapped_column(default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class JournalEntryRecord(Base):
+    __tablename__ = "journal_entries"
+    __table_args__ = (
+        UniqueConstraint("id", "client_id", name="uq_journal_entries_id_client"),
+        UniqueConstraint("client_id", "entry_number", name="uq_journal_entries_client_number"),
+        ForeignKeyConstraint(["client_id", "office_id"], ["clients.id", "clients.office_id"], ondelete="CASCADE"),
+        CheckConstraint("status IN ('draft', 'submitted', 'approved', 'posted', 'reversed')", name="ck_journal_entries_status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    office_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    entry_number: Mapped[str] = mapped_column(String(60), nullable=False)
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", index=True)
+    source_document_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class JournalLineRecord(Base):
+    __tablename__ = "journal_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(["journal_entry_id", "client_id"], ["journal_entries.id", "journal_entries.client_id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["account_id", "client_id"], ["chart_accounts.id", "chart_accounts.client_id"]),
+        CheckConstraint("debit_amount >= 0 AND credit_amount >= 0", name="ck_journal_lines_nonnegative"),
+        CheckConstraint(
+            "(debit_amount > 0 AND credit_amount = 0) OR (credit_amount > 0 AND debit_amount = 0)",
+            name="ck_journal_lines_one_side",
+        ),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    journal_entry_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    client_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    account_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    debit_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
+    credit_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
