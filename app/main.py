@@ -296,6 +296,11 @@ def transition_journal(request: Request, client_id: int, entry_id: int, action: 
     allowed = {"submit": ("draft", "submitted"), "approve": ("submitted", "approved"), "post": ("approved", "posted")}
     if action not in allowed or entry.status != allowed[action][0]:
         raise HTTPException(status_code=409, detail="Invalid journal status transition.")
+    # Minimum maker-checker safeguard for this MVP: the journal creator cannot
+    # approve or post their own entry. Role-based permissions and durable
+    # approver/poster identity fields are still required before production.
+    if action in {"approve", "post"} and entry.created_by_user_id == user.id:
+        raise HTTPException(status_code=403, detail="Segregation of duties: the journal creator cannot approve or post their own entry.")
     lines = db.scalars(select(JournalLineRecord).where(JournalLineRecord.journal_entry_id == entry.id, JournalLineRecord.client_id == client.id)).all()
     account_rows = db.scalars(select(ChartAccount).where(ChartAccount.client_id == client.id)).all()
     account_map = {str(a.id): CoreAccount(id=str(a.id), code=a.code, name=a.name, account_type=CoreAccountType(a.account_type), active=a.is_active, postable=a.is_postable, control_account=a.is_control_account) for a in account_rows}
