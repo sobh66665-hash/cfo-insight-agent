@@ -151,3 +151,15 @@ def test_rejects_invalid_currency(accounts, period):
             accounts,
             period,
         )
+
+
+def test_require_currency_accepts_explicit_three_letter_code():
+    from app.accounting_core import require_currency
+    assert require_currency(" sar ") == "SAR"
+
+
+@pytest.mark.parametrize("currency", [None, "", "  ", "SAR1", "Saudi Riyal", "أ.ج"])
+def test_require_currency_rejects_missing_or_invalid_code(currency):
+    from app.accounting_core import require_currency
+    with pytest.raises(AccountingValidationError):
+        require_currency(currency)
