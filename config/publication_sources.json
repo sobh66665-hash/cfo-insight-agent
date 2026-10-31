@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "purpose": "Starting catalog of official publishers for discovery; inclusion does not imply every item or every standard is free.",
+  "sources": [
+    {
+      "id": "imf-publications",
+      "publisher": "International Monetary Fund",
+      "topics": ["macroeconomics", "country outlooks", "financial stability", "fiscal policy"],
+      "official_url": "https://www.imf.org/en/publications",
+      "access_rule": "Verify each individual publication on its original page; do not infer that every item or dataset is free."
+    },
+    {
+      "id": "world-bank-open-knowledge",
+      "publisher": "World Bank",
+      "topics": ["SME finance", "development finance", "economic research", "country reports"],
+      "official_url": "https://openknowledge.worldbank.org/",
+      "access_rule": "Verify the record and file-level access on the original repository page."
+    },
+    {
+      "id": "oecd-publications",
+      "publisher": "OECD",
+      "topics": ["SME policy", "productivity", "tax policy", "governance", "economic outlook"],
+      "official_url": "https://www.oecd.org/en/publications.html",
+      "access_rule": "Check the individual publication's access label; do not assume every title is freely downloadable."
+    },
+    {
+      "id": "ifrs-implementation",
+      "publisher": "IFRS Foundation",
+      "topics": ["financial reporting", "accounting standards", "implementation education"],
+      "official_url": "https://www.ifrs.org/supporting-implementation/",
+      "access_rule": "Include only materials confirmed free on the publisher page. Do not label paid standards or licensed content as free."
+    },
+    {
+      "id": "sec-edgar",
+      "publisher": "U.S. Securities and Exchange Commission",
+      "topics": ["public-company filings", "financial disclosures", "XBRL", "investor education"],
+      "official_url": "https://www.sec.gov/edgar",
+      "access_rule": "Use official filings and datasets where relevant; distinguish filings/data from editorial publications."
+    },
+    {
+      "id": "world-bank-data",
+      "publisher": "World Bank Open Data",
+      "topics": ["economic indicators", "country comparisons", "financial inclusion"],
+      "official_url": "https://data.worldbank.org/",
+      "access_rule": "For data-derived posts, cite the exact indicator/dataset page and explain the date range and units."
+    },
+    {
+      "id": "oecd-data",
+      "publisher": "OECD Data Explorer",
+      "topics": ["economic indicators", "tax statistics", "SME and productivity data"],
+      "official_url": "https://data-explorer.oecd.org/",
+      "access_rule": "Cite the exact dataset and metadata; record extraction date and any licensing terms."
+    },
+    {
+      "id": "bis-publications",
+      "publisher": "Bank for International Settlements",
+      "topics": ["banking", "financial stability", "monetary policy", "payments"],
+      "official_url": "https://www.bis.org/list/publ.htm",
+      "access_rule": "Verify publication date and availability on the BIS original page."
+    },
+    {
+      "id": "world-federation-exchanges",
+      "publisher": "World Federation of Exchanges",
+      "topics": ["capital markets", "market structure", "listed-company data"],
+      "official_url": "https://www.world-exchanges.org/",
+      "access_rule": "Verify whether the specific report or dataset is openly accessible and note any registration requirement."
+    }
+  ]
+}

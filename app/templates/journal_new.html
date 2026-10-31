@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% block content %}
+<div class="row-actions" style="justify-content:space-between;align-items:center"><div><h1>قيد يومية جديد / New journal entry</h1><p class="muted">{{ client.name }}</p></div><a class="button secondary" href="/clients/{{ client.id }}/journals">القيود / Journals</a></div>
+<p class="warning">أدخل قيودًا تجريبية فقط. يجب أن يتساوى إجمالي المدين والدائن. هذه الشاشة لا تمثل نظامًا معتمدًا للإقفال أو الضرائب. / Synthetic entries only. Debits must equal credits. This is not an approved tax or close process.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if not accounts %}<p class="error">لا توجد حسابات قابلة للترحيل. أضف حسابات أولًا من <a href="/clients/{{ client.id }}/accounts">شجرة الحسابات / Chart of accounts</a>.</p>{% else %}
+<form method="post" action="/clients/{{ client.id }}/journals/new" class="card" id="journal-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><div class="grid"><div><label>تاريخ القيد / Entry date</label><input type="date" name="entry_date" value="{{ today }}" required></div><div><label>وصف القيد / Description</label><input name="description" required placeholder="إيداع نقدي تجريبي / Synthetic cash deposit"></div></div>
+<h2>بنود القيد / Journal lines</h2><p class="muted">يمكنك استخدام سطرين أو أكثر. / Use two or more lines.</p>
+<div id="lines">
+{% for i in range(4) %}<div class="grid card" style="margin:.5rem 0;padding:.8rem"><div><label>الحساب / Account</label><select name="account_id"><option value="">— اختر / Select —</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.code }} — {{ a.name }} ({{ a.account_type }})</option>{% endfor %}</select></div><div><label>مدين / Debit</label><input name="debit_amount" inputmode="decimal" placeholder="0.00"></div><div><label>دائن / Credit</label><input name="credit_amount" inputmode="decimal" placeholder="0.00"></div><div><label>بيان السطر / Line memo</label><input name="line_description" placeholder="اختياري / Optional"></div></div>{% endfor %}
+</div><button class="secondary" type="button" onclick="addLine()">إضافة سطر / Add line</button><button type="submit">التحقق وحفظ كمسودة / Validate & save draft</button></form>
+<script>
+function addLine(){const host=document.getElementById('lines');const original=host.querySelector('.grid.card');const copy=original.cloneNode(true);copy.querySelectorAll('input').forEach(x=>x.value='');copy.querySelectorAll('select').forEach(x=>x.selectedIndex=0);host.appendChild(copy);}
+</script>
+{% endif %}{% endblock %}
