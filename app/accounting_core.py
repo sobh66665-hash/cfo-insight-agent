@@ -110,6 +110,16 @@ def to_money(value: Decimal | str | int) -> Decimal:
         raise AccountingValidationError("Amount is not a valid decimal value.") from exc
 
 
+def require_currency(currency: str | None) -> str:
+    """Require an explicitly configured three-letter currency; never guess a default."""
+    if not isinstance(currency, str):
+        raise AccountingValidationError("Client currency is not configured. Set the client's currency before creating journal entries.")
+    normalized = currency.strip().upper()
+    if len(normalized) != 3 or not normalized.isascii() or not normalized.isalpha():
+        raise AccountingValidationError("Client currency must be a valid three-letter currency code.")
+    return normalized
+
+
 def validate_journal_entry(
     entry: JournalEntry,
     accounts: dict[str, Account],
