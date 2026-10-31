@@ -180,7 +180,7 @@ from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import func
 from app.models import ChartAccount, JournalEntryRecord, JournalLineRecord
-from app.accounting_core import Account as CoreAccount, AccountType as CoreAccountType, FiscalPeriod, JournalEntry as CoreJournalEntry, JournalLine as CoreJournalLine, EntryStatus as CoreEntryStatus, validate_journal_entry
+from app.accounting_core import Account as CoreAccount, AccountType as CoreAccountType, FiscalPeriod, JournalEntry as CoreJournalEntry, JournalLine as CoreJournalLine, EntryStatus as CoreEntryStatus, validate_journal_entry, require_currency
 
 def _ledger_client(db: Session, client_id: int, office_id: int) -> Client:
     client = client_for_office(db, client_id, office_id)
@@ -257,7 +257,7 @@ def create_journal(request: Request, client_id: int, entry_date: Annotated[str, 
         if len(lines) < 2:
             raise ValueError("القيد يحتاج إلى سطرين على الأقل / At least two lines are required")
         account_map = {str(a.id): CoreAccount(id=str(a.id), code=a.code, name=a.name, account_type=CoreAccountType(a.account_type), active=a.is_active, postable=a.is_postable, control_account=a.is_control_account) for a in accounts}
-        validated = validate_journal_entry(CoreJournalEntry(id="NEW", company_id=str(client.id), entry_date=parsed_date, currency=(client.currency or "SAR"), lines=tuple(lines), status=CoreEntryStatus.DRAFT), account_map, FiscalPeriod(_date(parsed_date.year, 1, 1), _date(parsed_date.year, 12, 31), True))
+        validated = validate_journal_entry(CoreJournalEntry(id="NEW", company_id=str(client.id), entry_date=parsed_date, currency=require_currency(client.currency), lines=tuple(lines), status=CoreEntryStatus.DRAFT), account_map, FiscalPeriod(_date(parsed_date.year, 1, 1), _date(parsed_date.year, 12, 31), True))
         next_number = (db.scalar(select(func.count(JournalEntryRecord.id)).where(JournalEntryRecord.client_id == client.id)) or 0) + 1
         record = JournalEntryRecord(client_id=client.id, office_id=user.office_id, entry_number=f"JE-{next_number:06d}", entry_date=parsed_date, currency=validated.currency, description=description.strip() or "قيد يدوي / Manual journal", status="draft", created_by_user_id=user.id)
         db.add(record)
