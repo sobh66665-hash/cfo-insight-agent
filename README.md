@@ -4,7 +4,7 @@
 AI-assisted financial analysis, cash-flow forecasting, and CFO insights for accounting firms and SMEs across Egypt and the Gulf.
 
 ## Current implementation status
-<badge>Planning placeholder</badge>
+**Status: Planning placeholder**
 
 This repository currently contains only this scope statement. The inspected default-branch root has no executable agent code, scripts, tests, workflow, data connector, or deployment configuration. It must not be described as an operational or autonomous agent.
 
